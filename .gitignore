@@ -1,6 +1,5 @@
-# Build folders
-build_cfw/
-build_hen/
+# Build folder
+build/
 
 # Output folder
 output/
