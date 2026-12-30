@@ -10,6 +10,8 @@ For PS3 consoles with PS3HEN installed.
 2. Connect the board to the **right-hand USB port** of the PS3. No other USB drive may take the first slot (`/dev_usb000`).
 3. Start the PS3.
 
+To use the refresh button together with a DualShock 3, install [webMAN MOD 1.47.50](https://github.com/aldostools/webMAN-MOD/releases/tag/1.47.50) from 30 December 2026 or later.
+
 ## Features
 
 ### Automatic PS3HEN
@@ -22,7 +24,7 @@ The Game menu that PS3HEN installs looks for a file named `external.xml` on the 
 Don't press other buttons while the LED is blue.
 
 ### Refresh button
-Made for a PS3 used with only a BD Remote. Pressing BOOT connects the board as a wired controller, sends **SELECT + L3 + L1 + R1** (**Refresh XML + Reload XMB** in webMAN MOD), then disconnects.
+Pressing BOOT connects the board as a wired controller, sends **SELECT + L3 + L1 + R1** (**Refresh XML + Reload XMB** in webMAN MOD), then disconnects.
 
 ## LED indicators
 
