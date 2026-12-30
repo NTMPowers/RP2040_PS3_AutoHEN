@@ -13,10 +13,16 @@ For PS3 consoles with PS3HEN installed.
 ## Features
 
 ### Automatic PS3HEN
-Enables HEN when the XMB has loaded. Don't press other buttons while the LED is blue.
+The Game menu that PS3HEN installs looks for a file named `external.xml` on the first USB drive. The board uses that to detect when the XMB is loading:
+
+1. It starts as a tiny read-only USB stick with an empty `external.xml`.
+2. When the PS3 reads that file, the board switches to a wired controller.
+3. It sends Left, Left, X to select **Enable HEN**, then disconnects.
+
+Don't press other buttons while the LED is blue.
 
 ### Refresh button
-Press BOOT to run **Refresh XML + Reload XMB** in webMAN MOD. May not work while a DualShock 3 is connected.
+Made for a PS3 used with only a BD Remote. Pressing BOOT connects the board as a wired controller, sends **SELECT + L3 + L1 + R1** (**Refresh XML + Reload XMB** in webMAN MOD), then disconnects.
 
 ## LED indicators
 
