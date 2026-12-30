@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RP2040 PS3 AutoHEN - boot log</title>
+<style>
+:root { color-scheme: light dark; --line: #8885; --dim: #777; --ok: #1a7f37; --bad: #cf222e; }
+@media (prefers-color-scheme: dark) { :root { --dim: #999; --ok: #4ac26b; --bad: #ff7b72; } }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 24px 16px; }
+h1 { font-size: 1.5rem; margin: 0 0 16px; }
+#drop { display: block; border: 2px dashed var(--line); border-radius: 8px; padding: 28px 16px; text-align: center; cursor: pointer; }
+#drop.over { border-color: var(--ok); }
+#bar { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 16px 0; }
+#bar[hidden] { display: none; }
+#message { color: var(--bad); }
+details { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; padding: 10px 14px; }
+summary { cursor: pointer; }
+.note { color: var(--dim); }
+.ok { color: var(--ok); }
+.bad { color: var(--bad); }
+table { border-collapse: collapse; margin-top: 8px; width: 100%; }
+td { padding: 3px 0; vertical-align: top; }
+td:first-child { color: var(--dim); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; width: 5.5em; padding-right: 14px; }
+tr.usb { color: var(--dim); }
+body:not(.all) tr.usb { display: none; }
+</style>
+</head>
+<body>
+<h1>RP2040 PS3 AutoHEN boot log</h1>
+<label id="drop">Drop <b>BOOTLOG.BIN</b> here, or click to choose it<input id="file" type="file" hidden></label>
+<p id="message" role="alert"></p>
+<div id="bar" hidden>
+  <label><input id="all" type="checkbox"> Show USB details</label>
+  <button id="copy" type="button">Copy as text</button>
+</div>
+<div id="log"></div>
+<script>
+'use strict';
+// Format: see src/boot_log.c and log_type_t in src/app.h
+const SECTOR = 4096, RECORD = 16, MAGIC = 0xA7;
+const BOOT = 1, CONNECT = 2, MOUNTED = 3, UNMOUNTED = 4, SUSPEND = 5, RESUME = 6, READ = 7, XML = 8,
+      WRITE = 9, REQUEST = 10, PRESS = 12, DISCONNECT = 13, DONE = 14, BUTTON = 15, TIMEOUT = 16;
+const ROLES = ['USB stick', 'controller'];
+const AREAS = ['boot sectors', 'file table', 'folder', 'external.xml', 'empty area', 'BOOTLOG.BIN'];
+const BUTTONS = ['Square', 'X', 'Circle', 'Triangle', 'L1', 'R1', 'L2', 'R2', 'SELECT', 'START', 'L3', 'R3', 'PS'];
+const HAT = ['Up', 'Up + Right', 'Right', 'Down + Right', 'Down', 'Down + Left', 'Left', 'Up + Left'];
+const $ = id => document.getElementById(id);
+let boots = [];
+
+function parse(buffer) {
+  const view = new DataView(buffer), found = [];
+  for (let start = 0; start + SECTOR <= view.byteLength; start += SECTOR) {
+    const events = [];
+    for (let p = start; p < start + SECTOR && view.getUint8(p + 4) === MAGIC; p += RECORD) {
+      events.push({ ms: view.getUint32(p, true), type: view.getUint8(p + 5), a: view.getUint8(p + 6),
+                    b: view.getUint16(p + 8, true), c: view.getUint32(p + 12, true) });
+    }
+    if (events.length && events[0].type === BOOT) found.push({ number: events[0].c, events });
+  }
+  return found.sort((x, y) => y.number - x.number);
+}
+
+function pressed(e) {
+  const names = [];
+  if (e.c < 8) names.push(HAT[e.c]);
+  // SELECT and L3 first, the way the shortcut is written
+  for (const bit of [8, 10, 4, 5, 6, 7, 9, 11, 12, 0, 1, 2, 3]) if (e.b >> bit & 1) names.push(BUTTONS[bit]);
+  return names.join(' + ');
+}
+
+// Returns [text, isUsbDetail, css class]
+function describe(events, i) {
+  const e = events[i], role = ROLES[e.a] || 'device ' + e.a;
+  switch (e.type) {
+    case BOOT: return [e.a === 1 ? 'Board powered on' : 'Board restarted'];
+    case CONNECT: return ['Connected as a ' + role];
+    case MOUNTED: return ['Accepted as a ' + role];
+    case UNMOUNTED: return ['USB connection ended', true];
+    case SUSPEND: return ['USB went to sleep', true];
+    case RESUME: return ['USB woke up', true];
+    case READ: return ['First read of ' + (AREAS[e.a] || 'area ' + e.a) + ' (sector ' + e.c + ')', true];
+    case XML: return ['external.xml was read: XMB found'];
+    case WRITE: return ['Write refused (sector ' + e.c + ')', true];
+    case REQUEST: return [(e.c & 0x100 ? 'Received' : 'Asked for') + ' controller report ' + e.a + ' (' + e.b + ' bytes)', true];
+    case PRESS: {
+      const names = pressed(e);
+      if (!names) return ['Released the buttons', true];
+      const next = events.slice(i + 1).find(n => n.type === PRESS);
+      return ['Sent ' + names + (next ? ' for ' + ((next.ms - e.ms) / 1000).toFixed(2) + ' s' : '')];
+    }
+    case DISCONNECT: return ['Disconnected as a ' + role];
+    case DONE: return ['Done', false, 'ok'];
+    case BUTTON: return ['BOOT button pressed'];
+    case TIMEOUT: return ['Error: the controller was not accepted', false, 'bad'];
+    default: return ['Unknown event ' + e.type, true];
+  }
+}
+
+// One result per action: Enable HEN first, then one for each BOOT press
+function results(events) {
+  const list = [];
+  let action = null;
+  for (const e of events) {
+    if (e.type === XML) action = 'Enable HEN';
+    else if (e.type === BUTTON) action = 'Refresh';
+    else if (action && e.type === DONE) { list.push([action + ' sent', 'ok']); action = null; }
+    else if (action && e.type === TIMEOUT) { list.push([action + ' failed', 'bad']); action = null; }
+  }
+  if (action) list.push([action + ' not finished', 'bad']);
+  if (!list.length) list.push(['No buttons sent', 'note']);
+  return list;
+}
+
+// The log is read over USB, so the newest start is always the one on the PC
+const title = (boot, i) => 'Start ' + boot.number + (i === 0 ? ' (on the PC)' : '');
+const time = e => (e.ms / 1000).toFixed(2) + ' s';
+
+function add(parent, tag, text, cls) {
+  const node = parent.appendChild(document.createElement(tag));
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+function show() {
+  $('log').textContent = '';
+  boots.forEach((boot, i) => {
+    const box = add($('log'), 'details'), head = add(box, 'summary');
+    box.open = i < 2;
+    add(head, 'b', title(boot, i));
+    for (const [text, cls] of results(boot.events)) { head.append(' \u00b7 '); add(head, 'span', text, cls); }
+    const table = add(box, 'table');
+    boot.events.forEach((e, n) => {
+      const [text, usb, cls] = describe(boot.events, n), row = add(table, 'tr', undefined, usb ? 'usb' : '');
+      add(row, 'td', time(e));
+      add(row, 'td', text, cls);
+    });
+  });
+}
+
+function asText() {
+  return boots.map((boot, i) => [title(boot, i) + ': ' + results(boot.events).map(r => r[0]).join(', '),
+    ...boot.events.map((e, n) => [e, describe(boot.events, n)]).filter(([, d]) => $('all').checked || !d[1])
+      .map(([e, d]) => time(e).padStart(11) + '  ' + d[0])].join('\n')).join('\n\n');
+}
+
+async function load(file) {
+  if (!file) return;
+  $('message').textContent = '';
+  try {
+    boots = parse(await file.arrayBuffer());
+    if (!boots.length) $('message').textContent = 'No starts found in ' + file.name + '. Choose BOOTLOG.BIN from the board.';
+  } catch (error) {
+    boots = [];
+    $('message').textContent = 'Could not read ' + file.name + '. Copy it to the PC first, then open the copy.';
+  }
+  $('bar').hidden = !boots.length;
+  show();
+}
+
+$('file').onchange = e => { load(e.target.files[0]); };
+$('file').onclick = e => { e.target.value = ''; };
+$('all').onchange = e => document.body.classList.toggle('all', e.target.checked);
+$('copy').onclick = async () => {
+  let done = true;
+  try { await navigator.clipboard.writeText(asText()); } catch (error) { done = false; }
+  $('copy').textContent = done ? 'Copied' : 'Could not copy';
+  setTimeout(() => { $('copy').textContent = 'Copy as text'; }, 1500);
+};
+document.ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
+document.ondragleave = () => $('drop').classList.remove('over');
+document.ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); load(e.dataTransfer.files[0]); };
+</script>
+</body>
+</html>

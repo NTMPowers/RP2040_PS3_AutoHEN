@@ -38,7 +38,12 @@ Pressing BOOT connects the board as a wired controller, sends **SELECT + L3 + L1
 
 ## Troubleshooting
 
-Connect the board to a PC and copy `BOOTLOG.BIN` from the drive that appears. It holds a log of the last 16 starts.
+The board keeps a log of its last 16 starts:
+
+1. Connect the board to a PC and copy `BOOTLOG.BIN` from the drive that appears.
+2. Open the [boot log viewer](https://ntmpowers.github.io/RP2040_PS3_AutoHEN/) and drop the copy on the page.
+
+The viewer shows when the XMB was found and which buttons were sent. It reads the file in your browser, without uploading it.
 
 ## Building
 
